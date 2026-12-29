@@ -225,8 +225,26 @@
         value:function () { return random(this); }, configurable:true, writable:true
       });
     }
+    // visited(): how many times the reader has entered a passage, counted from State.history, so it is the
+    // same in append and replace mode, Back undoes the last visit, and loaded saves keep their counts.
+    // visited() is the current passage, visited(title) any passage, and visited(title, number) or
+    // visited(number) is true once it has been visited at least that many times. While a passage renders,
+    // its own visit already counts, so the first time through visited() is 1.
+    let visitScope=null;
+    function visitedTitles(){const titles=State.history.map(entry=>entry.title);if(!visitScope)return titles;const seen=titles.slice(0,visitScope.upTo);if(visitScope.pending!=null)seen.push(visitScope.pending);return seen;}
+    function withVisitScope(scope,run){const previous=visitScope;visitScope=scope;try{return run();}finally{visitScope=previous;}}
+    function visited(passageName,times) {
+      if(typeof passageName==='number'&&times===undefined){times=passageName;passageName=undefined;}
+      const title=passageName == null ? (activeRenderTitle || State.history.at(-1)?.title) : resolvePassage(passageName);
+      const count=title == null ? 0 : visitedTitles().filter(seen=>seen===title).length;
+      if(times===undefined)return count;
+      const least=Number(times);
+      if(times===null||times===''||!Number.isFinite(least))throw new Error('visited() needs a number of visits, not “'+times+'”.');
+      return count>=least;
+    }
     window.tags=tags;
     window.hasTag=hasTag;
+    window.visited=visited;
     // UI.settings.storymodeshow(): whether Settings offers readers the Append/Replace choice. Passing false makes
     // the display mode author-only, true offers it again, and nothing reads the current answer.
     // A story variable, <<set $storymodeshow = false>>, does the same from Twine markup and wins while it is set.
@@ -281,7 +299,7 @@
         if(token.type==='literal')result=token.value;
         else if(token.type==='variable'){const root=token.value[0]==='$'?State.variables:State.temporary;result=root[token.value.slice(1)];}
         else if(token.type==='identifier'&&['true','false','null','undefined'].includes(token.value))result={true:true,false:false,null:null,undefined:undefined}[token.value];
-        else if(token.type==='identifier'&&['tags','hasTag'].includes(token.value)){required('(');const args=[];if(!peek(')')){args.push(expression());while(take(','))args.push(expression());}required(')');result=(token.value==='tags'?tags:hasTag)(...args);}
+        else if(token.type==='identifier'&&['tags','hasTag','visited'].includes(token.value)){required('(');const args=[];if(!peek(')')){args.push(expression());while(take(','))args.push(expression());}required(')');result={tags,hasTag,visited}[token.value](...args);}
         else if(token.value==='('){result=expression();required(')');}
         else throw new Error('Identifier “'+token.value+'” is not available.');
         while(take('.')){const key=stream[at++];if(key?.type!=='identifier')throw new Error('Expected a property name.');const owner=result;if(take('(')){if(key.value!=='includes')throw new Error('Method “'+key.value+'” is not available.');const args=[];if(!peek(')'))args.push(expression());required(')');result=Array.isArray(owner)||typeof owner==='string'?owner.includes(args[0]):false;}else result=property(owner,key.value);}
@@ -851,7 +869,7 @@
       ContentSkip.bindSettings(box);
       box.querySelectorAll('[data-shortcut-id]').forEach(button=>button.addEventListener('click',()=>{button.dataset.recording='true';button.textContent='Press keys…';button.focus();}));return box;
     }
-    const MOD_SCHEMA=1, DUPLEX_VERSION='1.11.0', dangerousKeys=new Set(['__proto__','prototype','constructor']);
+    const MOD_SCHEMA=1, DUPLEX_VERSION='1.12.0', dangerousKeys=new Set(['__proto__','prototype','constructor']);
     const installedMods=new Map(), passageExtensions=new Map();
     const PROTECTED_MOD_TARGETS=new Set(['StoryInit','StoryTitle','StoryCaption','StoryMenu','StoryLeftBar','StoryRightBar','StoryInterface','StoryDisplayTitle','StoryAuthor','StorySubtitle','StoryShare','StorySettings','PassageHeader','PassageFooter']);
     const PROTECTED_MOD_TAGS=new Set(['widget','grammar','script','stylesheet','settings']);
@@ -1252,7 +1270,7 @@
       const previousTitle=State.history.at(-1)?.title;
       try{Rooms.transition(previousTitle,title);}catch(error){console.error('Duplex rooms:',error);}
       const entry={title};
-      const baseHtml=render(title,undefined,entry);
+      const baseHtml=withVisitScope({upTo:State.history.length,pending:title},()=>render(title,undefined,entry));
       const skipped=entry.contentSkipped===true;delete entry.contentSkipped;
       Object.assign(entry,{baseHtml,variables:clone(State.variables),mode:mode()});
       State.history.push(entry);
@@ -1264,8 +1282,8 @@
     function articleScroll() { output.lastElementChild?.scrollIntoView({behavior:'smooth',block:'start'}); }
     function rebuild() {
       output.replaceChildren();
-      const visible = State.history.at(-1)?.mode === 'append' ? State.history : State.history.slice(-1);
-      visible.forEach(entry => {render(entry.title,entry.baseHtml,entry);delete entry.contentSkipped;});
+      const first = State.history.at(-1)?.mode === 'append' ? 0 : Math.max(State.history.length-1,0);
+      State.history.slice(first).forEach((entry,index) => {withVisitScope({upTo:first+index+1,pending:null},()=>render(entry.title,entry.baseHtml,entry));delete entry.contentSkipped;});
       document.querySelector('#duplex-back').disabled=State.history.length < 2;
       UI.update();
     }
@@ -1322,7 +1340,7 @@
     document.querySelector('#duplex-saves').addEventListener('click',()=>UI.saves());
     document.querySelector('#duplex-mods').addEventListener('click',()=>Mods.open());
     document.querySelector('#duplex-settings').addEventListener('click',()=>UI.settings());
-    window.Duplex=window.duplex={go,back:()=>document.querySelector('#duplex-back').click(),restart,mode,tags,hasTag,random,audio:AudioEngine,inventory:Inventory,rooms:Rooms,mods:Mods,shortcuts:Shortcuts,UI,Save,UIBarL,UIBarR,widgets,grammar:Grammar,skip:ContentSkip,speakers:{get:name=>{const found=Speakers.get(String(name));return found?{...found}:undefined;},has:name=>Speakers.has(String(name)),names:()=>[...Speakers.keys()],define:(name,options='')=>{speakerMacro(JSON.stringify(String(name))+' '+options,{restricted:false});return Speakers.has(String(name));},remove:name=>Speakers.delete(String(name)),setPlayerPortrait},version:DUPLEX_VERSION};
+    window.Duplex=window.duplex={go,back:()=>document.querySelector('#duplex-back').click(),restart,mode,tags,hasTag,visited,random,audio:AudioEngine,inventory:Inventory,rooms:Rooms,mods:Mods,shortcuts:Shortcuts,UI,Save,UIBarL,UIBarR,widgets,grammar:Grammar,skip:ContentSkip,speakers:{get:name=>{const found=Speakers.get(String(name));return found?{...found}:undefined;},has:name=>Speakers.has(String(name)),names:()=>[...Speakers.keys()],define:(name,options='')=>{speakerMacro(JSON.stringify(String(name))+' '+options,{restricted:false});return Speakers.has(String(name));},remove:name=>Speakers.delete(String(name)),setPlayerPortrait},version:DUPLEX_VERSION};
     if(window.matchMedia?.('(max-width:1100px)').matches){UIBarL.stow(true);UIBarR.stow(true);}
     function startStory(){data.querySelectorAll('script[type="text/twine-javascript"]').forEach(source => {try { (0, eval)(source.textContent); } catch (error) { console.error('Story JavaScript:', error); }});defineWidgets();defineGrammars();runInit();Object.assign(initial,clone(State.variables));go(startTitle());}
     if(window.indexedDB)window.Duplex.ready=loadMods().then(errors=>{errors.forEach(error=>console.error('Stored mod skipped:',error));startStory();return Mods.list();}).catch(error=>{console.error('Could not load installed mods:',error);startStory();return [];});else{window.Duplex.ready=Promise.resolve([]);startStory();}
