@@ -1,4 +1,4 @@
-# [Duplex 1.11.0](https://techy-nature.github.io/duplex-story-format/)
+# [Duplex 1.12.0](https://techy-nature.github.io/duplex-story-format/)
 
 Duplex is a small, installable, [modifiable](https://github.com/Techy-Nature/duplex-story-format/blob/main/Duplex-1/duplex-format/MODS.md) Twine 2 story format with two navigation modes and one SugarCube-like passage syntax.
 
@@ -66,7 +66,7 @@ Duplex picks the display mode from the first of these that is set, every time a 
 1. Extract this folder somewhere permanent.
 2. In Twine, open **Story Formats**, then **Add a New Format**.
 3. Enter the full file URL to `format.js`, such as `file:///home/you/Twine/Duplex/format.js`.
-4. Select **Duplex 1.11.0** for your story.
+4. Select **Duplex 1.12.0** for your story.
 
 Browser-based Twine generally cannot install a local `file://` URL. Host the folder on a web server or use Twine Desktop.
 
@@ -254,6 +254,28 @@ Within an ordinary passage while it is rendering, the title may be omitted:
 ```
 
 Unknown passage names return an empty tag array. The helpers are also available as `Duplex.tags()` and `Duplex.hasTag()`.
+
+## Visited passages
+
+`visited()` counts how many times the reader has gone to a passage. Add a number to ask whether they have been there at least that many times:
+
+| Call | Returns |
+| --- | --- |
+| `visited()` | Visits to the current passage, as a number |
+| `visited("Hall")` | Visits to `Hall`, as a number (`0` if never) |
+| `visited("Hall", 2)` | `true` once `Hall` has been visited at least 2 times |
+| `visited(2)` | `true` once the current passage has been visited at least 2 times |
+
+```twine
+<<if visited() is 1>>
+  The hall is quiet the first time you walk through it.
+<<elseif visited("Hall", 3)>>
+  You know every creaky board by now.
+<</if>>
+<<if not visited("Library")>>A door to the east stands closed.<</if>>
+```
+
+The visit to the passage that is showing already counts while it renders, so `visited()` is `1` the first time through. `StoryInit` runs before any visit, so there it needs a title and returns `0`. Counts come from the story's history, so they are the same in append and replace mode, **Back** takes away the visit it undoes, saves keep their counts, and **Restart** starts from zero. Including a passage with `<<include>>` is not a visit. The helper is also `Duplex.visited()` in JavaScript, and mod passages can use it too.
 
 ## Important compatibility note
 

@@ -130,7 +130,7 @@ const dom = new JSDOM(html, {
 const { document, State, Duplex, duplex, Save } = dom.window;
 const assert = (condition,message) => { if (!condition) throw new Error(message); };
 
-assert(format.version === '1.11.0','format version');
+assert(format.version === '1.12.0','format version');
 assert(duplex===Duplex && typeof duplex.random==='function','lowercase Duplex API alias and random helper');
 assert(duplex.random(null)===undefined && duplex.random('red')===undefined && duplex.random([])===undefined,'random helper rejects non-arrays and empty arrays');
 const colors=dom.window.Array.from(['red','blue','green']);
@@ -771,5 +771,41 @@ assert(inlineParagraphs[0]==='Over 25 different sexual scenes and an if here.','
 assert(inlineParagraphs[1]==='One two three four.','<<nobr>> turns line breaks into single spaces');
 assert(inlineParagraphs.length===2,'no empty paragraphs are added around inline macros');
 inlineDom.window.close();
+
+// visited(): visit counts from history, in both modes, through Back, saves, restart and restricted mods.
+async function visitsDom(mode){
+  const visitStory=`<tw-storydata name="Visits ${mode}" ifid="VISITS-${mode}" startnode="1">${passage('9','StoryInit',`<<set $passageMode = "${mode}">>`)}${passage('1','Start','Start visits <<= visited()>>, first <<if visited(1)>>yes<<else>>no<</if>>, hall <<= visited("Hall")>>. [[Hall]]')}${passage('2','Hall','Hall count <<= visited()>>, twice <<= visited("Hall", 2)>>, start <<= visited("Start")>>. [[Start]]')}${passage('3','StoryCaption','Caption hall <<= visited("Hall")>>')}</tw-storydata>`;
+  const visitDom=new JSDOM(format.source.replace('{{STORY_NAME}}','Visits').replace('{{STORY_DATA}}',visitStory),{runScripts:'dangerously',url:'https://example.test/visits-'+mode,beforeParse(window){window.indexedDB=indexedDB;window.scrollTo=()=>{};window.requestAnimationFrame=callback=>callback();window.HTMLElement.prototype.scrollIntoView=()=>{};}});
+  await visitDom.window.Duplex.ready;
+  return visitDom;
+}
+for(const mode of ['replace','append']){
+  const visitDom=await visitsDom(mode),win=visitDom.window,lastBody=()=>win.document.querySelector('#duplex-passages > article:last-child .duplex-passage-body').textContent;
+  assert(typeof win.Duplex.visited==='function'&&win.visited===win.Duplex.visited,mode+': visited is on Duplex and a global');
+  assert(lastBody().includes('Start visits 1, first yes, hall 0.'),mode+': a passage counts its own visit while it renders, and unvisited passages are 0');
+  win.Duplex.go('Hall');
+  assert(lastBody().includes('Hall count 1, twice false, start 1.'),mode+': visited(title, number) is false below the number');
+  assert(win.document.querySelector('#story-caption').textContent.includes('Caption hall 1'),mode+': StoryCaption sees the visit just made');
+  win.Duplex.go('Start');assert(lastBody().includes('Start visits 2, first yes, hall 1.'),mode+': returning to a passage counts again');
+  win.Duplex.go('Hall');assert(lastBody().includes('Hall count 2, twice true, start 2.'),mode+': visited(title, number) is true at the number');
+  assert(win.Duplex.visited('Hall')===2&&win.Duplex.visited('Hall',3)===false&&win.Duplex.visited()===2&&win.Duplex.visited(2)===true&&win.Duplex.visited('Nowhere')===0&&win.Duplex.visited('Nowhere',1)===false,mode+': JavaScript calls count the current passage and accept a number alone');
+  let badNumber=false;try{win.Duplex.visited('Hall','lots');}catch(error){badNumber=/number of visits/.test(error.message);}
+  assert(badNumber,mode+': a number that is not a number is an error');
+  const saved=win.Save.serialize();
+  win.Duplex.back();assert(win.Duplex.visited('Hall')===1&&win.Duplex.visited('Start')===2,mode+': Back undoes the last visit');
+  win.Save.import(saved);assert(win.Duplex.visited('Hall')===2&&win.Duplex.visited('Start')===2,mode+': a loaded save keeps its visit counts');
+  win.Duplex.restart();assert(win.Duplex.visited('Hall')===0&&win.Duplex.visited('Start')===1,mode+': restart clears visit counts');
+  visitDom.window.close();
+}
+{
+  const visitDom=await visitsDom('append'),win=visitDom.window;
+  await win.Duplex.mods.import('Mod: Visit Mod\nVersion: 1.0.0\n:: after Hall\n<span class="visit-mod">mod sees <<= visited()>> <<if visited("Hall", 2)>>again<<else>>first<</if>> start <<= visited("Start")>></span>');
+  win.Duplex.go('Hall');win.Duplex.go('Start');win.Duplex.go('Hall');
+  const modLines=()=>[...win.document.querySelectorAll('.visit-mod')].map(span=>span.textContent);
+  assert(modLines().join('|')==='mod sees 1 first start 1|mod sees 2 again start 2',"restricted mod passages can use visited(), counting each visit as it happened: "+modLines().join('|'));
+  win.Duplex.back();
+  assert(modLines().join('|')==='mod sees 1 first start 1','after Back, rebuilt append-mode passages count only the visits made before them: '+modLines().join('|'));
+  visitDom.window.close();
+}
 
 console.log('Duplex runtime tests passed.');
